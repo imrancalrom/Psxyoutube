@@ -34,7 +34,7 @@ sys.path.insert(0, str(ROOT))
 from psx_yt import cli, db  # noqa: E402
 
 BRANCH = "data"
-FILES = ["psx_yt.db", "report.html", "psx_buzz.csv", "psx_sectors.csv", "digest.md"]
+FILES = ["psx_yt.db", "report.html", "psx_buzz.csv", "psx_sectors.csv", "digest.md", "monthly.md"]
 PUSH_ATTEMPTS = 3
 
 
@@ -78,6 +78,7 @@ def build_outputs(dbfile: Path, out: Path) -> None:
     cli.main([*dbarg, "export", "-o", str(out / "psx_buzz.csv")])
     cli.main([*dbarg, "export", "--sectors", "-o", str(out / "psx_sectors.csv")])
     cli.main([*dbarg, "digest", "-o", str(out / "digest.md")])
+    cli.main([*dbarg, "monthly", "-o", str(out / "monthly.md")])
 
 
 def push(remote: str, base: str, out: Path) -> bool:

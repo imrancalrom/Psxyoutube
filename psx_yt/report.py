@@ -113,6 +113,7 @@ tr.row:hover { background: var(--bg); }
 .digest h3 { font-size: 13px; margin: 12px 0 4px; }
 .digest ul { margin: 0; padding-left: 18px; }
 .digest li { margin: 2px 0; }
+.digest select { font: inherit; margin-left: 6px; }
 .dwrap { position: sticky; left: 8px; width: var(--wrapw, auto); max-width: var(--wrapw, none); }
 .tv { margin: 4px 0 12px; }
 .chip { display: inline-block; font-size: 11px; line-height: 1.5; padding: 0 7px; margin-left: 2px; border-radius: 99px;
@@ -142,6 +143,7 @@ tr.row.note:hover { background: none; }
   <h1>PSX stocks on YouTube</h1>
   <div class="sub" id="sub"></div>
   <details class="card digest" id="digest" open></details>
+  <details class="card digest" id="monthly"></details>
   <div class="toolbar"><span class="lbl">Period</span><div class="seg" id="periods" role="group" aria-label="Period"></div>
     <span class="lbl">Channels</span>
     <details class="chsel" id="chsel"><summary id="chsum">All channels</summary>
@@ -296,6 +298,28 @@ function drawDigest() {
       from keywords; not investment advice.</div>`;
 }
 drawDigest();
+
+// Monthly report: one calendar month against the one before, newest first; the picker switches month.
+function drawMonthly(i) {
+  const months = ALL.monthly || [], el = document.getElementById("monthly");
+  if (!months.length) { el.remove(); return; }
+  // The current month (to date) is listed first; open on the last complete month when there is one.
+  if (i === undefined) i = months.length > 1 && /\(to \d+ \w+\)$/.test(months[0].title) ? 1 : 0;
+  const d = months[i], wasOpen = el.open;
+  const pick = `<select id="monthpick" aria-label="Month">${months.map((m, j) =>
+    `<option value="${j}"${j === i ? " selected" : ""}>${esc(m.title.replace("PSX YouTube monthly report, ", ""))}</option>`
+  ).join("")}</select>`;
+  el.innerHTML = `<summary><strong>Monthly report</strong>${pick} <span class="name">${esc(d.headline)}</span></summary>` +
+    d.sections.map(s => `<h3>${esc(s.title)}</h3><ul>${s.items.map(x => `<li>${esc(x)}</li>`).join("")}</ul>`).join("") +
+    `<div class="name">Calendar months, all channels and stocks, whatever is selected below. Price moves are from the last
+      close before the month to the last close in it. What the tracked channels said, detected from keywords; not
+      investment advice.</div>`;
+  el.open = wasOpen;
+  const sel = document.getElementById("monthpick");
+  sel.addEventListener("click", e => e.stopPropagation());  // picking a month shouldn't fold the card
+  sel.addEventListener("change", () => { el.open = true; drawMonthly(+sel.value); });
+}
+drawMonthly();
 
 // Call log: every explicit call, filterable; also used for the "Calls on this stock" list in an opened stock.
 const LOG_PAGE = 50;
@@ -910,7 +934,8 @@ drawLog();
 
 def write_report(periods: dict[int, dict], path: str | Path, default: int, tech: dict | None = None,
                  digest: dict | None = None, track: dict | None = None, captions: dict | None = None,
-                 watchlist: list[dict] | None = None, shariah: dict | None = None) -> Path:
+                 watchlist: list[dict] | None = None, shariah: dict | None = None,
+                 monthly: list[dict] | None = None) -> Path:
     """Dashboard with one dataset per look-back period (days -> compute() output), opening on `default`.
     `tech` maps symbols to prices.technicals() output for the price charts."""
     # Each video's details are stored once; stocks and sectors in every period refer to them by id.
@@ -926,7 +951,8 @@ def write_report(periods: dict[int, dict], path: str | Path, default: int, tech:
     data = {"periods": {str(d): {**p, "stocks": [compact(x) for x in p["stocks"]],
                                  "sectors": [compact(x) for x in p["sectors"]]} for d, p in periods.items()},
             "default": default, "videos": videos, "tech": tech or {}, "digest": digest, "track": track,
-            "captions": captions, "watchlist": watchlist or [], "shariah": shariah}
+            "captions": captions, "watchlist": watchlist or [], "shariah": shariah,
+            "monthly": monthly or []}
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     path = Path(path)
     path.write_text(TEMPLATE.replace("__DATA__", payload), encoding="utf-8")
