@@ -117,6 +117,28 @@ class SentimentTests(unittest.TestCase):
         self.assertEqual(tone_call("Accumulate FFL on dips"), [("FFL", 1, 1)])
         self.assertEqual(tone_call("Is OGDC still undervalued? Buy OGDC"), [("OGDC", 0, 0), ("OGDC", 1, 1)])  # questions
 
+    def test_warnings_and_weighing_are_not_calls(self):
+        calls = lambda t: [(m.symbol, m.call) for m in ANALYZER.find_mentions(t)]
+        # Real descriptions from November 2026 that were read as calls.
+        self.assertEqual(calls("Companies like Sazgar are solid businesses, but buying them near "
+                               "peak prices represents extreme risk"), [("SAZEW", 0)])
+        self.assertEqual(calls("Retail buyers panic and dump shares (e.g., selling Sazgar after it falls)"),
+                         [("SAZEW", 0)])
+        self.assertEqual(calls("He explains why blind 20-year buying without valuation can mirror collapses like "
+                               "Hascol"), [("HASCOL", 0)])
+        self.assertEqual(calls("He misled 80,000 followers into buying Fauji Foods"), [("FFL", 0)])
+        self.assertEqual(calls("FFC is a fertilizer company, but selling fertilizers isn't its only income"),
+                         [("FFC", 0)])
+        self.assertEqual(calls("Investors are weighing whether to cash in on EFERT's gains or accumulate"),
+                         [("EFERT", 0)])
+        self.assertEqual(calls("ATRL & NRL & PRL is it time to invest or exit"), [("ATRL", 0), ("NRL", 0), ("PRL", 0)])
+        self.assertEqual(calls("NRL & ATRL INVEST OR EXIT, KSE 100 UP OR DOWN"), [("NRL", 0), ("ATRL", 0)])
+        self.assertEqual(calls("Exit liquidity: how stocks like Fauji Foods are hyped at peak prices"), [("FFL", 0)])
+        # Real calls still count.
+        self.assertEqual(calls("These rumours can be the buying opportunity for UBL"), [("UBL", 1)])
+        self.assertEqual(calls("Exit PSO now"), [("PSO", -1)])
+        self.assertEqual(calls("What I am NOT buying right now: MLCF"), [("MLCF", -1)])
+
     def test_analyze_video_sources(self):
         out = analyze_video(ANALYZER, "OGDC breakout", "OGDC and PPL details", None)
         self.assertEqual(out["OGDC"], {"title": 1, "description": 1, "transcript": 0, "sentiment": 1, "holds": 0, "calls": 0})  # upbeat, no call

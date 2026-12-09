@@ -34,7 +34,17 @@ NOT_CALLS = (r"how\s+to\s+(?:buy|sell)|planning\s+to\s+buy|buy\s+(?:order|button
              r"(?:everyone|people|they)\s+says?\s+(?:buy|sell)|(?:can|could)\s+(?:actually\s+)?buy|"
              r"buy\s+(?:their|there)\s+shares|(?:they|it|which|who)\s+(?:do\s+|does\s+)?sells?|"
              r"avoid\s+(?:fomo|common|these|emotional|panic|mistakes?|traps?|losses|the\s+(?:crowd|mistakes?|traps?))|"
-             r"how\s+to\s+\w+(?:\s+\w+)?\s+multi\s?bagger|became\s+an?\s+(?:[\w-]+\s+)?multi\s?bagger")
+             r"how\s+to\s+\w+(?:\s+\w+)?\s+multi\s?bagger|became\s+an?\s+(?:[\w-]+\s+)?multi\s?bagger|"
+             # What a company sells ("selling fertilizers isn't its only income") and "exit liquidity".
+             r"(?:buying|selling)\s+(?:fertili[sz]ers?|urea|cement|cars?|vehicles?|bikes?|products?|goods|petrol\w*|"
+             r"fuel|oil|gas|electricity|power|units?|its|their)|exit\s+liquidity")
+# Sentences that warn, criticise, recount or weigh rather than recommend: "buying them near peak prices", "misled
+# followers into buying Fauji Foods", "blind buying ... like Hascol", "weighing whether to cash in or accumulate".
+# A call word in such a sentence is not a call (its tone still counts).
+NO_CALL_SENTENCE = (r"cautions?|cautionary|warn(?:s|ing|ings|ed)?|misled|mislead\w*|expos(?:es|ed|ing)|traps?|"
+                    r"pump[\s-]*(?:and|&)[\s-]*dump\w*|hype[ds]?|blind(?:ly)?|overpay\w*|inflated|peak\s+prices?|"
+                    r"loss[\s-]making|destroy\w*|self[\s-]styled|boasts?|panic\w*|emotional|fomo|wrong\s+price|whether|"
+                    r"is\s+it\s+(?:the\s+)?(?:right\s+)?time|should\s+(?:you|i|we)")
 # Explicit "hold" calls. Buy or sell in the same clause wins ("buy and hold" is a buy).
 # Bare "holding" is left out: it is usually a noun ("holdings", "holding company", "property holding").
 HOLD = [r"hold(?!\s+(?:steady|firm|support|levels?|the line|ground))(?:\s+(?:on|kar\w*|rakh\w*))?", r"holding on",
@@ -47,13 +57,16 @@ _HOLD_RE = re.compile(r"(?<!\w)(?:" + "|".join(HOLD) + r")(?!\w)", re.IGNORECASE
 _BUY_CALL_RE = re.compile(r"(?<!\w)(?:" + "|".join(BUY_CALL) + r")(?!\w)", re.IGNORECASE)
 _SELL_CALL_RE = re.compile(r"(?<!\w)(?:" + "|".join(SELL_CALL) + r")(?!\w)", re.IGNORECASE)
 _NOT_CALL_RE = re.compile(r"(?<!\w)(?:" + FLOWS + "|" + NOT_CALLS + r")(?!\w)", re.IGNORECASE)
-# "Buy, sell or hold?", "BUY & SELL & HOLD", "buying and selling" name the options rather than make a call ("buy and
+_NO_CALL_SENTENCE_RE = re.compile(r"(?<!\w)(?:" + NO_CALL_SENTENCE + r")(?!\w)", re.IGNORECASE)
+# "Buy, sell or hold?", "BUY & SELL & HOLD", "invest or exit", "buying and selling" name the options rather than make a call ("buy and
 # hold" is still a buy).
-_CALL_WORD = r"(?:buy|sell|hold|exit|entry)"
+_CALL_WORD = r"(?:buy|sell|hold|exit|entry|invest)"
 _OPTIONS_RE = re.compile(rf"(?<!\w)(?:{_CALL_WORD}(?:[\s,/|]+(?:or\s+)?{_CALL_WORD}(?!\w))+|"
                          r"buy(?:ing)?\s*(?:&|and)\s*sell(?:ing)?|sell(?:ing)?\s*(?:&|and)\s*buy(?:ing)?)(?!\w)",
                          re.IGNORECASE)
 _SENTENCE_SPLIT = re.compile(r"[.!?\n|۔؟]+")
+# Abbreviations whose dots don't end a sentence ("dump shares (e.g., selling Sazgar after it falls)").
+_ABBREVIATION = re.compile(r"(?<!\w)(?:e\.g|i\.e|etc|vs)\.", re.IGNORECASE)
 # Clause breaks inside a sentence: punctuation and contrast words ("buy OGDC, but sell PSO", "OGDC lo lekin PSO becho").
 _CLAUSE_SPLIT = re.compile(
     r"[,;:،؛]|\s[-–—]\s|(?<!\w)(?:but|while|whereas|however|vs\.?|versus|lekin|magar|jabke|jabkay|لیکن|مگر|جبکہ)(?!\w)",
@@ -125,7 +138,7 @@ class Analyzer:
         scored = list(text)
         for s, e in [*mask, *((s, e) for s, e, _ in taken)]:
             scored[s:e] = " " * (e - s)
-        scored = "".join(scored)
+        scored = _ABBREVIATION.sub(lambda m: m.group().replace(".", " "), "".join(scored))
         return [Mention(sym, s, e, *_tone(scored, s, e)) for s, e, sym in taken]
 
 
@@ -157,7 +170,8 @@ def _tone(text: str, start: int, end: int) -> tuple[int, int, int]:
 
     The clause holding the mention decides ("Buy OGDC, sell PSO" is buy OGDC, sell PSO); when that clause has no cue
     words the whole sentence is used ("OGDC, PPL and PSO: buy all three"). A question ("Is OGDC still undervalued?")
-    makes neither a tone nor a call, and nor does a list of options ("Buy, sell or hold?").
+    makes neither a tone nor a call, and nor does a list of options ("Buy, sell or hold?"). A sentence that warns,
+    criticises or weighs options (NO_CALL_SENTENCE) keeps its tone but makes no call.
     """
     s_left, s_right = _span(_SENTENCE_SPLIT, text, start, end)
     if s_right < len(text) and text[s_right] in "?؟":
@@ -177,7 +191,10 @@ def _tone(text: str, start: int, end: int) -> tuple[int, int, int]:
         return 0, 0
 
     tone_score, _ = pick(_BULL_RE, _BEAR_RE)
-    call_score, holds = pick(_BUY_CALL_RE, _SELL_CALL_RE, _HOLD_RE, _NOT_CALL_RE)
+    if _NO_CALL_SENTENCE_RE.search(text, s_left, s_right):
+        call_score, holds = 0, 0
+    else:
+        call_score, holds = pick(_BUY_CALL_RE, _SELL_CALL_RE, _HOLD_RE, _NOT_CALL_RE)
     call = (call_score > 0) - (call_score < 0)
     return (tone_score > 0) - (tone_score < 0), int(call == 0 and holds > 0), call
 
