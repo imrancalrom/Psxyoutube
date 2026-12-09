@@ -9,7 +9,7 @@ import unittest
 from datetime import date, datetime, timedelta, timezone
 from unittest import mock
 
-from psx_yt import cli, db, digest, notify, prices, shariah, track, watchlist, youtube
+from psx_yt import cli, db, digest, monthly, notify, prices, shariah, track, watchlist, youtube
 from psx_yt.analyzer import (Analyzer, analyze_video, analyze_video_sectors, boilerplate_lines, strip_lines,
                              strip_payment_details, strip_video_titles, title_key)
 from psx_yt.tickers import load_tickers
@@ -438,6 +438,61 @@ class DigestTests(unittest.TestCase):
             "LUCK: no videos in the last two weeks"])
         self.assertEqual(w["sections"][1:], d["sections"])
         self.assertTrue(all(isinstance(sec["items"], list) for sec in w["sections"]))
+
+
+class MonthlyTests(unittest.TestCase):
+    def setUp(self):
+        conn = self.conn = db.connect(":memory:")
+        db.upsert_channel(conn, "UC1", "Chan 1")
+        db.upsert_channel(conn, "UC2", "Chan 2")
+        vids = [("a", "UC1", "2026-11-03", "Buy OGDC now"), ("b", "UC2", "2026-11-10", "OGDC update"),
+                ("c", "UC1", "2026-11-20", "OGDC results"), ("d", "UC2", "2026-11-25", "OGDC dividend"),
+                ("e", "UC1", "2026-11-28", "HUBC news"),
+                ("f", "UC1", "2026-10-05", "OGDC review"), ("g", "UC2", "2026-10-06", "PSO crash"),
+                ("h", "UC2", "2026-10-07", "PSO update"), ("i", "UC1", "2026-07-31", "HUBC history"),
+                ("j", "UC1", "2026-12-02", "PSO again"), ("k", "UC2", "2026-11-01", "PSO in november")]
+        for vid, ch, day, title in vids:
+            db.upsert_video(conn, {"id": vid, "channel_id": ch, "title": title, "published_at": f"{day}T10:00:00Z",
+                                   "views": 100})
+        # OGDC closes: 96 before October, 100 at October's end, 110 at November's end (+10% in November).
+        for day, close in [("2026-09-30", 96.0), ("2026-10-31", 100.0), ("2026-11-15", 105.0), ("2026-11-30", 110.0),
+                           ("2026-12-05", 99.0)]:
+            conn.execute("INSERT INTO prices VALUES (?, ?, ?, ?)", ("OGDC", day, close, None))
+        conn.commit()
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.cmd_analyze(argparse.Namespace(tickers=None), conn)
+
+    def test_month_against_month_before(self):
+        d = monthly.build(self.conn, load_tickers(), "2026-11", today=date(2026, 12, 9))
+        self.assertEqual(d["title"], "PSX YouTube monthly report, November 2026")
+        self.assertTrue(d["headline"].startswith("6 videos (3 in Oct), 3 stocks named (2 in Oct); most discussed: OGDC"))
+        items = {s["title"]: s["items"] for s in d["sections"]}
+        self.assertEqual(items["Most discussed stocks"][0], "OGDC: 4 videos (1 in Oct), bullish tone, price +10.0%")
+        self.assertIn("New (not discussed in the 3 months before): HUBC (1)", items["New, rising and gone quiet"])
+        self.assertIn("Buzz rising: OGDC 1→4", items["New, rising and gone quiet"])
+        self.assertEqual(items["Explicit calls"], ["OGDC buy (Chan 1, 03 Nov, -5.7% since)"])  # 105 on 15 Nov to 99
+        self.assertEqual(items["Market (daily closes)"][0], "Average tracked stock +10.0% (1 stock); +4.2% in Oct")
+        self.assertIn("**Explicit calls**", digest.markdown(d))
+
+    def test_month_to_date_compares_same_days(self):
+        d = monthly.build(self.conn, load_tickers(), "2026-12", today=date(2026, 12, 9))
+        self.assertEqual(d["title"], "PSX YouTube monthly report, December 2026 (to 9 Dec)")
+        self.assertTrue(d["headline"].startswith("1 video (2 in 1–9 Nov)"))  # 1 and 3 Nov, not all of November
+        self.assertEqual(monthly.available(self.conn, date(2026, 12, 9))[:3], ["2026-12", "2026-11", "2026-10"])
+        self.assertEqual(monthly.last_complete(date(2027, 1, 1)), "2026-12")
+
+    def test_notify_monthly_once(self):
+        ns = argparse.Namespace(tickers=None, watchlist=None, find_chat=False, monthly=True, month="2026-11", once=True,
+                                link=None, link_text=None, dry_run=False)
+        env = {"TELEGRAM_BOT_TOKEN": "t", "TELEGRAM_CHAT_ID": "1"}
+        with mock.patch.dict(os.environ, env), mock.patch.object(notify, "send", return_value=1) as send, \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.cmd_notify(ns, self.conn)
+            cli.cmd_notify(ns, self.conn)  # already sent: skipped
+        self.assertEqual(send.call_count, 1)
+        self.assertIn("November 2026", send.call_args[0][2])
+        self.assertIn("Already sent the 2026-11 monthly report", out.getvalue())
+        self.assertTrue(db.was_sent(self.conn, "monthly:2026-11"))
 
 
 class ShariahTests(unittest.TestCase):

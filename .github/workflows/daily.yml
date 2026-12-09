@@ -110,6 +110,7 @@ jobs:
           python -m psx_yt --db out/psx_yt.db export -o out/psx_buzz.csv
           python -m psx_yt --db out/psx_yt.db export --sectors -o out/psx_sectors.csv
           python -m psx_yt --db out/psx_yt.db digest -o out/digest.md
+          python -m psx_yt --db out/psx_yt.db monthly -o out/monthly.md
           { cat out/digest.md; echo; echo '```'; cat out/summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
@@ -121,6 +122,7 @@ jobs:
             out/psx_buzz.csv
             out/psx_sectors.csv
             out/digest.md
+            out/monthly.md
           retention-days: 30
 
       - name: Check whether GitHub Pages is on
@@ -141,7 +143,7 @@ jobs:
         run: |
           mkdir -p site
           cp out/report.html site/index.html
-          cp out/psx_buzz.csv out/psx_sectors.csv out/digest.md site/
+          cp out/psx_buzz.csv out/psx_sectors.csv out/digest.md out/monthly.md site/
 
       - uses: actions/upload-pages-artifact@v3
         if: ${{ steps.pages.outputs.url != '' }}
@@ -162,14 +164,28 @@ jobs:
             python -m psx_yt --db out/psx_yt.db notify --link "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           fi
 
+      - name: Send last month's report to Telegram (once a month)
+        # --once skips a month already sent; the send is recorded in the database the next step saves, so the first
+        # run of each month sends it, even if that run is late or the 1st's run failed.
+        if: ${{ !inputs.probe_prices && env.TELEGRAM_BOT_TOKEN != '' && env.TELEGRAM_CHAT_ID != '' }}
+        continue-on-error: true
+        env:
+          PAGES_URL: ${{ steps.pages.outputs.url }}
+        run: |
+          if [ -n "$PAGES_URL" ]; then
+            python -m psx_yt --db out/psx_yt.db notify --monthly --once --link "$PAGES_URL" --link-text "Open the dashboard"
+          else
+            python -m psx_yt --db out/psx_yt.db notify --monthly --once --link "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          fi
+
       - name: Save database to the data branch
         if: ${{ !inputs.probe_prices }}  # a probe run only prints the diagnostic
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
           git switch --orphan data-new
-          mv out/psx_yt.db out/report.html out/psx_buzz.csv out/psx_sectors.csv out/digest.md .
-          git add -f psx_yt.db report.html psx_buzz.csv psx_sectors.csv digest.md
+          mv out/psx_yt.db out/report.html out/psx_buzz.csv out/psx_sectors.csv out/digest.md out/monthly.md .
+          git add -f psx_yt.db report.html psx_buzz.csv psx_sectors.csv digest.md monthly.md
           git commit -q -m "Data as of $(date -u '+%Y-%m-%d %H:%M UTC')"
           # Only replace the data we started from: if scripts/local_captions.py pushed meanwhile, fail rather than
           # drop its captions (the next run starts from them). An empty DATA_BASE means "data must not exist yet".
