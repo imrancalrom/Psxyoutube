@@ -9,7 +9,7 @@ import sys
 import time
 from datetime import datetime, timedelta, timezone
 
-from . import db, digest, notify, prices, shariah, track, watchlist, youtube
+from . import db, digest, monthly, notify, prices, shariah, track, watchlist, youtube
 from .analyzer import (Analyzer, analyze_video, analyze_video_sectors, boilerplate_lines, strip_lines,
                        strip_payment_details, strip_video_titles, title_key)
 from .report import write_report
@@ -223,6 +223,7 @@ def cmd_report(args, conn):
     watch = [{"symbol": s, "name": stocks[s].name, "sector": stocks[s].sector} for s in watched(args)]
     path = write_report(periods, args.output, default=args.days, tech=tech,
                         digest=digest.build(conn, stocks, watchlist=watched(args)), watchlist=watch,
+                        monthly=[monthly.build(conn, stocks, m) for m in monthly.available(conn)],
                         track=track.build(conn), captions=db.caption_stats(conn),
                         shariah=shariah.load(getattr(args, "shariah", None)))
     data = periods[args.days]
@@ -332,8 +333,17 @@ def cmd_notify(args, conn):
         for c in chats:
             print(f"Chat id {c['id']}  ({c['type']}: {c['name']})")
         return
-    text = notify.message(digest.build(conn, load_tickers(args.tickers), watchlist=watched(args)), link=args.link,
-                          link_text=args.link_text or notify.RUN_LINK_TEXT)
+    stocks = load_tickers(args.tickers)
+    if args.monthly:
+        month = args.month or monthly.last_complete()
+        key, what = f"monthly:{month}", f"the {month} monthly report"
+        if args.once and db.was_sent(conn, key):
+            print(f"Already sent {what}; nothing to do")
+            return
+        report = monthly.build(conn, stocks, month)
+    else:
+        key, what, report = None, "the digest", digest.build(conn, stocks, watchlist=watched(args))
+    text = notify.message(report, link=args.link, link_text=args.link_text or notify.RUN_LINK_TEXT)
     chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
     if args.dry_run or not (token and chat):
         if not args.dry_run:
@@ -344,7 +354,19 @@ def cmd_notify(args, conn):
         n = notify.send(token, chat, text)
     except notify.TelegramError as e:
         sys.exit(f"Telegram alert not sent: {e}")
-    print(f"Sent the digest to Telegram ({n} message{'s' if n != 1 else ''})")
+    if key:
+        db.mark_sent(conn, key, datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    print(f"Sent {what} to Telegram ({n} message{'s' if n != 1 else ''})")
+
+
+def cmd_monthly(args, conn):
+    text = digest.markdown(monthly.build(conn, load_tickers(args.tickers), args.month))
+    if args.output:
+        with open(args.output, "w", encoding="utf-8") as f:
+            f.write(text)
+        print(f"Monthly report written to {args.output}")
+    else:
+        print(text)
 
 
 def cmd_run(args, conn):
@@ -473,7 +495,15 @@ def main(argv=None):
     s.add_argument("--link-text", help="Text for that link (default: points to the run's artifacts)")
     s.add_argument("--dry-run", action="store_true", help="Print the message instead of sending it")
     s.add_argument("--find-chat", action="store_true", help="List the chats that recently messaged the bot")
+    s.add_argument("--monthly", action="store_true", help="Send the monthly report instead of the daily digest")
+    s.add_argument("--month", help="Month for --monthly, YYYY-MM (default: last complete month)")
+    s.add_argument("--once", action="store_true",
+                   help="With --monthly: skip if that month's report was already sent (recorded in the database)")
     s.set_defaults(func=cmd_notify)
+    s = sub.add_parser("monthly", help="Print (or save) a calendar month's report, compared with the month before")
+    s.add_argument("--month", help="YYYY-MM (default: last complete month)")
+    s.add_argument("-o", "--output", help="Markdown file to write instead of printing")
+    s.set_defaults(func=cmd_monthly)
     s = sub.add_parser("run", help="fetch + analyze + prices + top + report")
     fetch_opts(s)
     view_opts(s)

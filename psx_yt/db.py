@@ -47,6 +47,10 @@ CREATE TABLE IF NOT EXISTS prices (
     PRIMARY KEY (symbol, date)
 );
 CREATE INDEX IF NOT EXISTS idx_videos_published ON videos(published_at);
+CREATE TABLE IF NOT EXISTS sent (
+    key TEXT PRIMARY KEY,
+    at TEXT NOT NULL
+);
 """
 
 
@@ -99,3 +103,13 @@ def caption_stats(conn) -> dict:
 def reset_empty_transcripts(conn) -> int:
     """Mark videos recorded as caption-less for another try; returns how many."""
     return conn.execute("UPDATE videos SET transcript = NULL WHERE transcript = ''").rowcount
+
+
+def was_sent(conn, key: str) -> bool:
+    """Whether a one-off message (e.g. 'monthly:2026-11') has already gone out."""
+    return conn.execute("SELECT 1 FROM sent WHERE key = ?", (key,)).fetchone() is not None
+
+
+def mark_sent(conn, key: str, at: str):
+    conn.execute("INSERT OR REPLACE INTO sent VALUES (?, ?)", (key, at))
+    conn.commit()

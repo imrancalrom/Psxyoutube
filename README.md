@@ -102,6 +102,27 @@ From the next run on the digest arrives every evening after 21:17 PKT. If sendin
 (wrong token, wrong chat id, bot not started) without showing the token, and the data is still saved. Locally:
 `python -m psx_yt notify --dry-run` prints the message without sending it.
 
+### Monthly report
+
+A calendar month compared with the month before:
+- activity by channel
+- the most discussed stocks, with each one's price move over the month
+- new, rising and gone-quiet stocks
+- sectors, with tone and the average move of their discussed stocks
+- the month's explicit calls and how they have done since
+- the market backdrop: the average tracked stock, plus the best and worst movers
+
+It appears in three places:
+- **Dashboard:** in the "Monthly report" card, with a month picker covering the last six months. The current month
+  is shown "to date" and compared with the same days of the month before.
+- **Each run's files:** as `monthly.md`.
+- **Telegram:** sent once a month, by the first run after the month ends.
+
+Sends are recorded in the database (`--once`), so a late or failed run on the 1st doesn't skip the month, and the
+report is never sent twice. Locally:
+- `python -m psx_yt monthly --month 2026-11` prints the report.
+- `notify --monthly --dry-run` shows the Telegram version.
+
 ### Getting more data
 
 | Mode | Setup | What you get |
@@ -188,7 +209,8 @@ made during its run).
 | `report [--days 90] [-o report.html]` | write the HTML dashboard |
 | `export [--days 90] [--sectors] [-o psx_buzz.csv]` | save the stock (or sector) leaderboard as CSV (opens in Excel), or everything as `.json` |
 | `digest [-o digest.md]` | short "what changed" note: last 24 hours, this week vs last week, sector shifts |
-| `notify [--dry-run] [--link URL] [--find-chat]` | send the digest to Telegram (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`), or list the chats that messaged the bot |
+| `monthly [--month YYYY-MM] [-o monthly.md]` | a calendar month against the month before (default: last complete month) |
+| `notify [--dry-run] [--link URL] [--find-chat] [--monthly [--month M] [--once]]` | send the digest (or the monthly report) to Telegram (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`), or list the chats that messaged the bot |
 | `run` | fetch + analyze + top + report |
 | `demo [--videos 300]` | synthetic data to try the dashboard |
 
